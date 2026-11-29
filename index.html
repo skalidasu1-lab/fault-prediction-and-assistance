@@ -18,11 +18,20 @@
         <button id="sidebarToggle" class="btn-icon" type="button" title="Toggle sidebar" aria-label="Toggle sidebar">&#9776;</button>
       </div>
 
-      <nav class="nav">
-        <a href="#telemetry-overview" class="active">Telemetry</a>
-        <a href="#sim-section">Simulator</a>
-        <a href="#ai-assistance">Diagnostics</a>
-        <a href="#history-section">History &amp; Serial</a>
+      <nav id="sidebarNav" class="nav" role="tablist" aria-orientation="vertical" aria-label="Dashboard views">
+        <a href="#telemetry" id="tab-telemetry" class="active" data-tab-link="telemetry" role="tab" aria-selected="true" aria-controls="view-telemetry" title="Telemetry">
+          <span class="nav-ico mono" aria-hidden="true">T</span><span class="nav-label">Telemetry</span>
+        </a>
+        <a href="#simulator" id="tab-simulator" data-tab-link="simulator" role="tab" aria-selected="false" aria-controls="view-simulator" title="Simulator" tabindex="-1">
+          <span class="nav-ico mono" aria-hidden="true">S</span><span class="nav-label">Simulator</span>
+        </a>
+        <a href="#diagnostics" id="tab-diagnostics" data-tab-link="diagnostics" role="tab" aria-selected="false" aria-controls="view-diagnostics" title="Diagnostics" tabindex="-1">
+          <span class="nav-ico mono" aria-hidden="true">D</span><span class="nav-label">Diagnostics</span>
+          <span id="navAlertBadge" class="nav-badge hidden" aria-label="active alerts">0</span>
+        </a>
+        <a href="#history" id="tab-history" data-tab-link="history" role="tab" aria-selected="false" aria-controls="view-history" title="History and Serial" tabindex="-1">
+          <span class="nav-ico mono" aria-hidden="true">H</span><span class="nav-label">History &amp; Serial</span>
+        </a>
       </nav>
     </div>
 
@@ -34,165 +43,217 @@
   </aside>
 
   <div class="workspace">
-    <header class="topbar">
-      <div class="title-group">
-        <button id="mobileNavBtn" class="btn-icon mobile-only" type="button" aria-label="Toggle menu">&#9776;</button>
-        <h1>Vehicle Health Monitor</h1>
-      </div>
+    <!-- Always-visible header: connection bar + alerts -->
+    <div class="head-stack">
+      <header class="topbar">
+        <div class="title-group">
+          <button id="mobileNavBtn" class="btn-icon mobile-only" type="button" aria-label="Toggle menu">&#9776;</button>
+          <h1>Vehicle Health Monitor</h1>
+        </div>
 
-      <div class="conn-bar">
-        <span id="status" class="status-tag mono" role="status" aria-live="polite">
-          <span id="statusDot" class="dot"></span><span id="statusText">Disconnected</span>
-        </span>
-        <select id="mode" aria-label="Connection mode">
-          <option value="mock">Simulator (fake Arduino)</option>
-          <option value="serial">Real Arduino (USB)</option>
-        </select>
-        <button id="connectBtn" class="btn btn-primary" type="button">Connect</button>
+        <div class="conn-bar">
+          <span id="status" class="status-tag mono" role="status" aria-live="polite">
+            <span id="statusDot" class="dot"></span><span id="statusText">Disconnected</span>
+          </span>
+          <select id="mode" aria-label="Connection mode">
+            <option value="mock">Simulator (fake Arduino)</option>
+            <option value="serial">Real Arduino (USB)</option>
+          </select>
+          <button id="connectBtn" class="btn btn-primary" type="button">Connect</button>
+        </div>
+      </header>
+
+      <div class="alert-zone">
+        <div id="appError" class="app-error hidden" role="alert"></div>
+        <div id="banner" class="banner ok" role="status">All systems normal</div>
       </div>
-    </header>
+    </div>
 
     <main id="telemetry-overview">
-      <div id="appError" class="app-error hidden" role="alert"></div>
-      <div id="banner" class="banner ok" role="status">All systems normal</div>
 
-      <section class="grid-main">
-        <article class="panel metric" id="tempCard">
-          <div class="panel-header">
-            <span class="label">ENGINE TEMP</span>
-            <button id="scanT" class="btn" type="button" disabled>Scan T</button>
-          </div>
-          <div class="reading mono"><span id="temp">--</span><span class="unit">&deg;C</span></div>
-          <div>
-            <div class="meter">
-              <div class="meter-fill" id="tempBar"></div>
-            </div>
-            <div class="meter-foot mono">
-              <span>0&deg;C</span>
-              <span id="tempMaxLabel">LIMIT -- &deg;C</span>
-            </div>
-          </div>
-        </article>
-
-        <article class="panel metric" id="battCard">
-          <div class="panel-header">
-            <span class="label">BATTERY BUS</span>
-            <button id="scanB" class="btn" type="button" disabled>Scan B</button>
-          </div>
-          <div class="reading mono"><span id="batt">--</span><span class="unit">V</span></div>
-          <div>
-            <div class="meter">
-              <div class="meter-fill" id="battBar"></div>
-            </div>
-            <div class="meter-foot mono">
-              <span id="battMinLabel">-- V</span>
-              <span id="battMaxLabel">-- V</span>
-            </div>
-          </div>
-        </article>
-
-        <article class="panel chart-panel">
-          <div class="panel-header">
-            <span class="label">SIGNAL TREND (LAST 30)</span>
-            <div class="series-key mono">
-              <span class="k-temp">&#9632; TEMP &deg;C (left)</span>
-              <span class="k-batt">&#9632; BATT V (right)</span>
-            </div>
-          </div>
-          <div class="chart-wrap">
-            <div id="tempAxis" class="axis axis-left mono" aria-hidden="true"></div>
-            <div class="chart-main">
-              <div class="chart-stage">
-                <svg id="trendChart" viewBox="0 0 640 150" preserveAspectRatio="none" role="img" aria-label="Signal trend chart: engine temperature and battery voltage">
-                  <line x1="0" y1="12" x2="640" y2="12" class="grid"></line>
-                  <line x1="0" y1="54" x2="640" y2="54" class="grid"></line>
-                  <line x1="0" y1="96" x2="640" y2="96" class="grid"></line>
-                  <line x1="0" y1="138" x2="640" y2="138" class="grid"></line>
-                  <line id="tempLimitLine" x1="0" y1="33" x2="640" y2="33" class="limit"></line>
-                  <path id="battPath" class="line-batt" fill="none" d=""></path>
-                  <path id="tempPath" class="line-temp" fill="none" d=""></path>
-                </svg>
-                <div id="chartEmpty" class="chart-empty mono">NO STREAM DATA &mdash; PRESS CONNECT</div>
-              </div>
-              <div class="chart-foot mono">
-                <span>&larr; older</span>
-                <span id="chartMeta">0 samples &bull; 1 sample / s</span>
-                <span>newest &rarr;</span>
-              </div>
-            </div>
-            <div id="battAxis" class="axis axis-right mono" aria-hidden="true"></div>
-          </div>
-          <p id="scanStatus" class="scan-line mono" aria-live="polite"></p>
-        </article>
-      </section>
-
-      <section id="sim-section" class="panel block">
-        <div class="panel-header">
-          <span class="label">SIMULATOR FAULTS &amp; PRESETS</span>
-          <div class="presets">
-            <button type="button" class="btn btn-sm" data-preset="normal">Normal</button>
-            <button type="button" class="btn btn-sm" data-preset="overheat">Overheat</button>
-            <button type="button" class="btn btn-sm" data-preset="lowbatt">Low Batt</button>
-            <button type="button" class="btn btn-sm" data-preset="unplugged">Unplugged</button>
-          </div>
+      <!-- TAB: Telemetry -->
+      <section id="view-telemetry" class="tab-panel" data-tab-panel="telemetry" role="tabpanel" aria-labelledby="tab-telemetry">
+        <div class="view-head">
+          <h2>Telemetry</h2>
+          <p>Live engine temperature and battery bus readings.</p>
         </div>
-        <div id="mockPanel" class="checks">
-          <label class="check"><input type="checkbox" data-fault="hot"><span>Overheat</span></label>
-          <label class="check"><input type="checkbox" data-fault="low"><span>Low battery</span></label>
-          <label class="check"><input type="checkbox" data-fault="unplugged"><span>Sensor unplugged</span></label>
+
+        <div class="grid-main">
+          <article class="panel metric" id="tempCard">
+            <div class="panel-header">
+              <span class="label">ENGINE TEMP</span>
+              <button id="scanT" class="btn" type="button" disabled>Scan T</button>
+            </div>
+            <div class="reading mono"><span id="temp">--</span><span class="unit">&deg;C</span></div>
+            <div>
+              <div class="meter">
+                <div class="meter-fill" id="tempBar"></div>
+              </div>
+              <div class="meter-foot mono">
+                <span>0&deg;C</span>
+                <span id="tempMaxLabel">LIMIT -- &deg;C</span>
+              </div>
+            </div>
+          </article>
+
+          <article class="panel metric" id="battCard">
+            <div class="panel-header">
+              <span class="label">BATTERY BUS</span>
+              <button id="scanB" class="btn" type="button" disabled>Scan B</button>
+            </div>
+            <div class="reading mono"><span id="batt">--</span><span class="unit">V</span></div>
+            <div>
+              <div class="meter">
+                <div class="meter-fill" id="battBar"></div>
+              </div>
+              <div class="meter-foot mono">
+                <span id="battMinLabel">-- V</span>
+                <span id="battMaxLabel">-- V</span>
+              </div>
+            </div>
+          </article>
+
+          <article class="panel chart-panel">
+            <div class="panel-header">
+              <span class="label">SIGNAL TREND (LAST 30)</span>
+              <div class="series-key mono">
+                <span class="k-temp">&#9632; TEMP &deg;C (left)</span>
+                <span class="k-batt">&#9632; BATT V (right)</span>
+              </div>
+            </div>
+            <div class="chart-wrap">
+              <div id="tempAxis" class="axis axis-left mono" aria-hidden="true"></div>
+              <div class="chart-main">
+                <div class="chart-stage">
+                  <svg id="trendChart" viewBox="0 0 640 150" preserveAspectRatio="none" role="img" aria-label="Signal trend chart: engine temperature and battery voltage">
+                    <line x1="0" y1="12" x2="640" y2="12" class="grid"></line>
+                    <line x1="0" y1="54" x2="640" y2="54" class="grid"></line>
+                    <line x1="0" y1="96" x2="640" y2="96" class="grid"></line>
+                    <line x1="0" y1="138" x2="640" y2="138" class="grid"></line>
+                    <line id="tempLimitLine" x1="0" y1="33" x2="640" y2="33" class="limit"></line>
+                    <path id="battPath" class="line-batt" fill="none" d=""></path>
+                    <path id="tempPath" class="line-temp" fill="none" d=""></path>
+                  </svg>
+                  <div id="chartEmpty" class="chart-empty mono">NO STREAM DATA &mdash; PRESS CONNECT</div>
+                </div>
+                <div class="chart-foot mono">
+                  <span>&larr; older</span>
+                  <span id="chartMeta">0 samples &bull; 1 sample / s</span>
+                  <span>newest &rarr;</span>
+                </div>
+              </div>
+              <div id="battAxis" class="axis axis-right mono" aria-hidden="true"></div>
+            </div>
+            <p id="scanStatus" class="scan-line mono" aria-live="polite"></p>
+          </article>
         </div>
       </section>
 
-      <section class="grid-mid">
-        <article id="ai-assistance" class="panel block">
-          <div class="panel-header">
-            <span class="label">FAULT ASSISTANCE</span>
-            <button id="copyReportBtn" class="btn btn-sm" type="button">Copy Report</button>
-          </div>
-          <div id="assistantBody" class="diag-list"></div>
-        </article>
+      <!-- TAB: Simulator -->
+      <section id="view-simulator" class="tab-panel hidden" data-tab-panel="simulator" role="tabpanel" aria-labelledby="tab-simulator" aria-hidden="true">
+        <div class="view-head">
+          <h2>Simulator</h2>
+          <p>Inject faults into the fake Arduino to test alerts. Changes apply to the next reading (within 1 second).</p>
+        </div>
 
-        <article class="panel block">
+        <article id="sim-section" class="panel">
           <div class="panel-header">
-            <span class="label">ALERT LOG</span>
-            <span id="alertCount" class="mono muted">0 ACTIVE</span>
-          </div>
-          <ul id="alertLog" class="alerts"></ul>
-        </article>
-      </section>
-
-      <section id="history-section" class="grid-bottom">
-        <article class="panel block">
-          <div class="panel-header">
-            <span class="label">RECENT READINGS</span>
-            <div class="actions">
-              <button id="exportBtn" class="btn btn-sm" type="button">Export CSV</button>
-              <button id="clearBtn" class="btn btn-sm btn-danger" type="button">Clear</button>
+            <span class="label">SIMULATOR FAULTS &amp; PRESETS</span>
+            <div id="presetBar" class="presets">
+              <button type="button" class="btn btn-sm" data-preset="normal">Normal</button>
+              <button type="button" class="btn btn-sm" data-preset="overheat">Overheat</button>
+              <button type="button" class="btn btn-sm" data-preset="lowbatt">Low Batt</button>
+              <button type="button" class="btn btn-sm" data-preset="unplugged">Unplugged</button>
             </div>
           </div>
-          <div class="table-scroll">
-            <table>
-              <thead>
-                <tr>
-                  <th>Time</th>
-                  <th>Src</th>
-                  <th>Temp &deg;C</th>
-                  <th>Batt V</th>
-                </tr>
-              </thead>
-              <tbody id="rows"></tbody>
-            </table>
+          <div id="mockPanel" class="checks">
+            <label class="check"><input type="checkbox" data-fault="hot"><span>Overheat</span></label>
+            <label class="check"><input type="checkbox" data-fault="low"><span>Low battery</span></label>
+            <label class="check"><input type="checkbox" data-fault="unplugged"><span>Sensor unplugged</span></label>
           </div>
+          <p id="simNote" class="sim-note hidden">Simulator controls are only available in Simulator mode. Disconnect, then choose &ldquo;Simulator (fake Arduino)&rdquo; in the mode selector above.</p>
         </article>
 
         <article class="panel block">
           <div class="panel-header">
-            <span class="label">SERIAL STREAM</span>
-            <span class="mono muted">RX / TX</span>
+            <span class="label">WHAT EACH FAULT DOES</span>
           </div>
-          <pre id="log" class="mono"></pre>
+          <ul class="fault-list">
+            <li><strong>Overheat</strong> adds about 30&nbsp;&deg;C to the temperature signal, pushing it above the configured limit (critical alert).</li>
+            <li><strong>Low battery</strong> drops the bus voltage by 1.5&nbsp;V, below the minimum of the allowed range (critical alert).</li>
+            <li><strong>Sensor unplugged</strong> sends <span class="mono">ERR,TEMP</span> instead of <span class="mono">DATA</span> lines (warning alert).</li>
+          </ul>
+          <p class="muted">Tip: the status banner above stays visible on every tab, so you can watch alerts fire from here.</p>
         </article>
       </section>
+
+      <!-- TAB: Diagnostics -->
+      <section id="view-diagnostics" class="tab-panel hidden" data-tab-panel="diagnostics" role="tabpanel" aria-labelledby="tab-diagnostics" aria-hidden="true">
+        <div class="view-head">
+          <h2>Diagnostics</h2>
+          <p>Suggested checks for any active fault, and a log of alerts raised this session.</p>
+        </div>
+
+        <div class="grid-mid">
+          <article id="ai-assistance" class="panel block">
+            <div class="panel-header">
+              <span class="label">FAULT ASSISTANCE</span>
+              <button id="copyReportBtn" class="btn btn-sm" type="button">Copy Report</button>
+            </div>
+            <div id="assistantBody" class="diag-list"></div>
+          </article>
+
+          <article class="panel block">
+            <div class="panel-header">
+              <span class="label">ALERT LOG</span>
+              <span id="alertCount" class="mono muted">0 ACTIVE</span>
+            </div>
+            <ul id="alertLog" class="alerts"></ul>
+          </article>
+        </div>
+      </section>
+
+      <!-- TAB: History & Serial -->
+      <section id="view-history" class="tab-panel hidden" data-tab-panel="history" role="tabpanel" aria-labelledby="tab-history" aria-hidden="true">
+        <div class="view-head">
+          <h2>History &amp; Serial</h2>
+          <p>Recent stored readings and the raw serial stream (RX / TX).</p>
+        </div>
+
+        <div id="history-section" class="grid-bottom">
+          <article class="panel block">
+            <div class="panel-header">
+              <span class="label">RECENT READINGS</span>
+              <div class="actions">
+                <button id="exportBtn" class="btn btn-sm" type="button">Export CSV</button>
+                <button id="clearBtn" class="btn btn-sm btn-danger" type="button">Clear</button>
+              </div>
+            </div>
+            <div class="table-scroll">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Time</th>
+                    <th>Src</th>
+                    <th>Temp &deg;C</th>
+                    <th>Batt V</th>
+                  </tr>
+                </thead>
+                <tbody id="rows"></tbody>
+              </table>
+            </div>
+          </article>
+
+          <article class="panel block">
+            <div class="panel-header">
+              <span class="label">SERIAL STREAM</span>
+              <span class="mono muted">RX / TX</span>
+            </div>
+            <pre id="log" class="mono"></pre>
+          </article>
+        </div>
+      </section>
+
     </main>
   </div>
 </div>

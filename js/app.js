@@ -2,16 +2,24 @@
   'use strict';
 
   const $ = id => document.getElementById(id);
+  const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
-  /* ---------- Fatal error reporting ---------- */
+  /* ---------- Fatal error reporting (works even if #appError is missing) ---------- */
   function showFatal(msg) {
-    const b = $('appError');
-    if (!b) return;
+    let b = $('appError');
+    if (!b) {
+      b = document.createElement('div');
+      b.id = 'appError';
+      b.setAttribute('role', 'alert');
+      b.style.cssText = 'padding:10px 12px;margin:8px;border-radius:6px;font:13px sans-serif;background:#3b1219;border:1px solid #ef4444;color:#fca5a5';
+      document.body.insertBefore(b, document.body.firstChild);
+    }
     b.textContent = msg;
     b.classList.remove('hidden');
   }
   window.addEventListener('error', e => {
-    if (e && e.message) showFatal('Script error: ' + e.message + (e.filename ? ' (' + e.filename.split('/').pop() + ':' + e.lineno + ')' : ''));
+    if (!e || !e.message || /ResizeObserver/i.test(e.message)) return;
+    showFatal('Script error: ' + e.message + (e.filename ? ' (' + e.filename.split('/').pop() + ':' + e.lineno + ')' : ''));
   });
   window.addEventListener('unhandledrejection', e => {
     const r = e && e.reason;
@@ -27,9 +35,26 @@
     'js/fakeArduino.js (FakeArduino)': typeof FakeArduino,
     'js/serialArduino.js (SerialArduino)': typeof SerialArduino
   };
-  const missing = Object.keys(deps).filter(k => deps[k] === 'undefined');
-  if (missing.length) {
-    showFatal('Missing or broken script(s): ' + missing.join(', ') + '. Check file names and <script src> paths in index.html.');
+  const missingScripts = Object.keys(deps).filter(k => deps[k] === 'undefined');
+  if (missingScripts.length) {
+    showFatal('Missing or broken script(s): ' + missingScripts.join(', ') + '. Check file names and <script src> paths in index.html.');
+    return;
+  }
+
+  /* ---------- DOM check (no more null references) ---------- */
+  const REQUIRED_IDS = [
+    'sidebar', 'sidebarToggle', 'sidebarNav', 'mobileNavBtn', 'cfgTempMax', 'cfgBattWin', 'cfgBaud',
+    'status', 'mode', 'connectBtn', 'banner', 'toast',
+    'tempCard', 'battCard', 'temp', 'batt', 'tempBar', 'battBar', 'tempMaxLabel', 'battMinLabel', 'battMaxLabel',
+    'scanT', 'scanB', 'scanStatus',
+    'tempAxis', 'battAxis', 'tempLimitLine', 'tempPath', 'battPath', 'chartEmpty', 'chartMeta',
+    'sim-section', 'presetBar', 'mockPanel', 'simNote',
+    'assistantBody', 'copyReportBtn', 'alertLog', 'alertCount', 'navAlertBadge',
+    'rows', 'log', 'exportBtn', 'clearBtn'
+  ];
+  const missingIds = REQUIRED_IDS.filter(id => !$(id));
+  if (missingIds.length) {
+    showFatal('index.html is missing required element(s): #' + missingIds.join(', #') + '. Replace index.html with the latest version.');
     return;
   }
 
@@ -40,10 +65,10 @@
 
   const fmt = (v, d) => v === null ? '--' : v.toFixed(d);
   const cls = (alerts, target) => { const a = alerts.find(x => x.target === target); return a ? ' ' + a.level : ''; };
+  const setText = (el, text) => { if (el.textContent !== text) el.textContent = text; };
 
   function showToast(msg) {
     const el = $('toast');
-    if (!el) return;
     el.textContent = msg;
     el.classList.add('show');
     clearTimeout(toastTimer);
@@ -53,15 +78,14 @@
   function log(text) {
     logLines.unshift(text);
     logLines.length = Math.min(logLines.length, 40);
-    const el = $('log');
-    if (el) el.textContent = logLines.join('\n');
+    $('log').textContent = logLines.join('\n');
   }
 
-  /* Null-safe: never throws even if markup is missing */
+  /* Null-safe status updater */
   function setStatus(text, tone) {
     const wrap = $('status'), txt = $('statusText');
-    if (txt) txt.textContent = text; else if (wrap) wrap.textContent = text;
-    if (wrap) wrap.className = 'status-tag mono' + (tone ? ' ' + tone : '');
+    if (txt) txt.textContent = text; else wrap.textContent = text;
+    wrap.className = 'status-tag mono' + (tone ? ' ' + tone : '');
   }
 
   function setConnected(on) {
@@ -74,6 +98,56 @@
 
   function save(m) {
     Store.add({ t: new Date().toISOString(), src: m.type, temp: m.temp ?? '', batt: m.batt ?? '' });
+  }
+
+  /* ---------- Tabs ---------- */
+  const TABS = ['telemetry', 'simulator', 'diagnostics', 'history'];
+  const TAB_LABELS = { telemetry: 'Telemetry', simulator: 'Simulator', diagnostics: 'Diagnostics', history: 'History & Serial' };
+  // Older anchor names map onto the new tabs
+  const TAB_ALIASES = {
+    'telemetry-overview': 'telemetry',
+    'sim-section': 'simulator',
+    'ai-assistance': 'diagnostics',
+    'history-section': 'history',
+    'serial': 'history'
+  };
+  let currentTab = null;
+
+  function tabFromHash() {
+    let h = (location.hash || '').replace(/^#/, '');
+    try { h = decodeURIComponent(h); } catch (e) { /* keep raw value */ }
+    h = h.toLowerCase();
+    if (TABS.indexOf(h) !== -1) return h;
+    if (TAB_ALIASES[h]) return TAB_ALIASES[h];
+    return 'telemetry';
+  }
+
+  function showTab(name) {
+    if (TABS.indexOf(name) === -1) name = 'telemetry';
+    document.querySelectorAll('[data-tab-panel]').forEach(p => {
+      const on = p.getAttribute('data-tab-panel') === name;
+      p.classList.toggle('hidden', !on);
+      p.setAttribute('aria-hidden', on ? 'false' : 'true');
+    });
+    document.querySelectorAll('[data-tab-link]').forEach(a => {
+      const on = a.getAttribute('data-tab-link') === name;
+      a.classList.toggle('active', on);
+      a.setAttribute('aria-selected', on ? 'true' : 'false');
+      a.tabIndex = on ? 0 : -1;
+      if (on) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
+    });
+    if (currentTab !== null && currentTab !== name) window.scrollTo(0, 0);
+    currentTab = name;
+    document.title = TAB_LABELS[name] + ' \u2013 Vehicle Health Monitor';
+  }
+
+  function goTab(name) {
+    showTab(name);
+    const target = '#' + name;
+    if (location.hash !== target) {
+      try { history.pushState(null, '', target); }
+      catch (e) { location.hash = target; }
+    }
   }
 
   /* ---------- Incoming data ---------- */
@@ -93,7 +167,7 @@
           ? 'Scan failed: temperature sensor not detected'
           : 'Scan complete at ' + new Date().toLocaleTimeString();
       }
-      render();
+      render(); // always runs, whichever tab is visible
     } catch (e) {
       console.error('handleLine failed', e);
       showFatal('Failed to process reading: ' + e.message);
@@ -184,29 +258,40 @@
     }
     $('assistantBody').innerHTML = alerts.map(a => {
       const g = guides[a.key] || { title: a.msg, steps: ['Inspect connected sensor and verify wiring.'] };
-      return `<div class="diag-item"><div class="diag-head">${g.title} &mdash; <span class="mono">${a.msg}</span></div><ul>${g.steps.map(s => `<li>${s}</li>`).join('')}</ul></div>`;
+      return `<div class="diag-item"><div class="diag-head">${esc(g.title)} &mdash; <span class="mono">${esc(a.msg)}</span></div><ul>${g.steps.map(s => `<li>${esc(s)}</li>`).join('')}</ul></div>`;
     }).join('');
   }
 
-  /* ---------- Main render ---------- */
+  /* ---------- Main render (updates every view, visible or not) ---------- */
   function render() {
-    $('temp').textContent = state.sensorError ? 'ERR' : fmt(state.temp, 1);
-    $('batt').textContent = fmt(state.batt, 2);
+    setText($('temp'), state.sensorError ? 'ERR' : fmt(state.temp, 1));
+    setText($('batt'), fmt(state.batt, 2));
     const alerts = evaluate(state);
+    const isDanger = alerts.some(a => a.level === 'danger');
     $('tempCard').className = 'panel metric' + cls(alerts, 'temp');
     $('battCard').className = 'panel metric' + cls(alerts, 'batt');
     updateGauges(alerts);
     buildDiagnostics(alerts);
+
     const b = $('banner');
     if (alerts.length) {
-      const isDanger = alerts.some(a => a.level === 'danger');
       b.className = 'banner ' + (isDanger ? 'danger' : 'warn');
-      b.textContent = (isDanger ? 'CRITICAL: ' : 'WARNING: ') + alerts.map(a => a.msg).join('  \u2022  ');
+      setText(b, (isDanger ? 'CRITICAL: ' : 'WARNING: ') + alerts.map(a => a.msg).join('  \u2022  '));
     } else {
       b.className = 'banner ok';
-      b.textContent = 'All systems normal';
+      setText(b, 'All systems normal');
     }
-    $('alertCount').textContent = `${alerts.length} ACTIVE`;
+
+    setText($('alertCount'), `${alerts.length} ACTIVE`);
+    const badge = $('navAlertBadge');
+    if (alerts.length) {
+      setText(badge, String(alerts.length));
+      badge.className = 'nav-badge' + (isDanger ? ' danger' : '');
+      badge.title = alerts.length + ' active alert' + (alerts.length === 1 ? '' : 's');
+    } else {
+      badge.className = 'nav-badge hidden';
+    }
+
     alerts.forEach(a => {
       if (!activeKeys.has(a.key)) {
         const li = document.createElement('li');
@@ -221,7 +306,7 @@
 
   function renderTable() {
     $('rows').innerHTML = Store.rows.slice(-8).reverse().map(r =>
-      `<tr><td class="mono">${new Date(r.t).toLocaleTimeString()}</td><td class="mono">${r.src}</td><td class="mono">${r.temp === '' ? '-' : r.temp}</td><td class="mono">${r.batt === '' ? '-' : r.batt}</td></tr>`).join('');
+      `<tr><td class="mono">${esc(new Date(r.t).toLocaleTimeString())}</td><td class="mono">${esc(r.src)}</td><td class="mono">${r.temp === '' ? '-' : esc(r.temp)}</td><td class="mono">${r.batt === '' ? '-' : esc(r.batt)}</td></tr>`).join('');
   }
 
   /* ---------- Scan ---------- */
@@ -322,22 +407,40 @@
   $('mode').onchange = () => {
     const isMock = $('mode').value === 'mock';
     $('mockPanel').classList.toggle('hidden', !isMock);
-    $('sim-section').classList.toggle('hidden', !isMock);
+    $('presetBar').classList.toggle('hidden', !isMock);
+    $('simNote').classList.toggle('hidden', isMock);
   };
   document.querySelectorAll('[data-fault]').forEach(cb => { cb.onchange = () => { faults[cb.dataset.fault] = cb.checked; }; });
   document.querySelectorAll('[data-preset]').forEach(btn => { btn.onclick = () => applyPreset(btn.dataset.preset); });
   $('copyReportBtn').onclick = copyDiagnosticReport;
   $('sidebarToggle').onclick = () => $('sidebar').classList.toggle('collapsed');
-  $('mobileNavBtn').onclick = () => $('sidebar').classList.toggle('open');
+  $('mobileNavBtn').onclick = e => { e.stopPropagation(); $('sidebar').classList.toggle('open'); };
 
-  // Sidebar nav: highlight active link, close drawer on mobile
-  document.querySelectorAll('.nav a').forEach(a => {
-    a.addEventListener('click', () => {
-      document.querySelectorAll('.nav a').forEach(x => x.classList.remove('active'));
-      a.classList.add('active');
+  // Sidebar tab links: switch view without scroll-jump
+  const navLinks = Array.prototype.slice.call(document.querySelectorAll('[data-tab-link]'));
+  navLinks.forEach(a => {
+    a.addEventListener('click', e => {
+      e.preventDefault();
+      goTab(a.getAttribute('data-tab-link'));
       $('sidebar').classList.remove('open');
     });
   });
+  // Keyboard: arrow keys / Home / End move between tabs
+  $('sidebarNav').addEventListener('keydown', e => {
+    if (['ArrowDown', 'ArrowUp', 'Home', 'End'].indexOf(e.key) === -1) return;
+    e.preventDefault();
+    const i = Math.max(0, TABS.indexOf(currentTab));
+    let n = i;
+    if (e.key === 'ArrowDown') n = (i + 1) % TABS.length;
+    else if (e.key === 'ArrowUp') n = (i - 1 + TABS.length) % TABS.length;
+    else if (e.key === 'Home') n = 0;
+    else if (e.key === 'End') n = TABS.length - 1;
+    goTab(TABS[n]);
+    navLinks[n].focus();
+  });
+  // Back/forward buttons and manual hash edits
+  window.addEventListener('hashchange', () => showTab(tabFromHash()));
+  // Close the mobile drawer when tapping outside it
   document.addEventListener('click', e => {
     const sb = $('sidebar');
     if (sb.classList.contains('open') && !sb.contains(e.target) && !e.target.closest('#mobileNavBtn')) sb.classList.remove('open');
@@ -364,6 +467,14 @@
   buildDiagnostics([]);
   renderTable();
   renderChart();
+
+  // Initial tab from URL hash (default: Telemetry); tidy up old/invalid hashes
+  const initialTab = tabFromHash();
+  if (location.hash && location.hash !== '#' + initialTab) {
+    try { history.replaceState(null, '', '#' + initialTab); } catch (e) { /* ignore */ }
+    requestAnimationFrame(() => window.scrollTo(0, 0));
+  }
+  showTab(initialTab);
 
   window.__appBooted = true;
 })();
