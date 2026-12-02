@@ -125,6 +125,7 @@
                 <span id="tempMaxLabel" class="range-label">Limit -- &deg;C</span>
               </div>
             </div>
+            <p id="tempForecast" class="forecast forecast-idle">Connect a device to see a forecast.</p>
             <p class="card-foot"><span>Range, last 30 samples</span><span id="tempStats" class="num">--</span></p>
           </article>
 
@@ -147,6 +148,7 @@
                 <span id="battMaxLabel" class="range-label">-- V</span>
               </div>
             </div>
+            <p id="battForecast" class="forecast forecast-idle">Connect a device to see a forecast.</p>
             <p class="card-foot"><span>Range, last 30 samples</span><span id="battStats" class="num">--</span></p>
           </article>
         </div>
@@ -267,13 +269,35 @@
       <!-- ========== TAB: Diagnostics ========== -->
       <section id="view-diagnostics" class="tab-panel hidden" data-tab-panel="diagnostics" role="tabpanel" aria-labelledby="tab-diagnostics" aria-hidden="true">
         <div class="split">
-          <article id="ai-assistance" class="panel pad">
-            <header class="card-head">
-              <h2>Fault assistance</h2>
-              <button id="copyReportBtn" class="btn btn-sm" type="button">Copy Report</button>
-            </header>
-            <div id="assistantBody" class="diag-list"></div>
+          <div class="stack">
+            <article id="predictionPanel" class="panel pad">
+              <header class="card-head">
+                <h2>Prediction</h2>
+                <span class="note">Based on the last 20 readings</span>
+              </header>
+              <div id="predictionBody" class="diag-list"></div>
+            </article>
+            <article id="askPanel" class="panel pad">
+              <header class="card-head">
+                <h2>Ask the assistant</h2>
+                <span class="note">Rule-based, works offline</span>
+              </header>
+              <div id="askChips" class="ask-chips"></div>
+              <div id="askLog" class="ask-log" aria-live="polite"></div>
+              <details class="ask-details">
+              <summary>Data used for this answer</summary>
+                <pre id="askData" class="ask-data"></pre>
+            </details>
           </article>
+
+            <article id="ai-assistance" class="panel pad">
+              <header class="card-head">
+                <h2>Fault assistance</h2>
+                <button id="copyReportBtn" class="btn btn-sm" type="button">Copy Report</button>
+              </header>
+              <div id="assistantBody" class="diag-list"></div>
+            </article>
+          </div>
 
           <article class="panel pad">
             <header class="card-head">
@@ -334,14 +358,19 @@
 <script src="js/storage.js"></script>
 <script src="js/fakeArduino.js"></script>
 <script src="js/serialArduino.js"></script>
+<script src="js/predictor.js"></script>
+<script src="js/assistant.js"></script>
 <script src="js/app.js"></script>
 <script>
+// Fallback: only shows the generic message if app.js did not already explain the problem
 window.addEventListener('load', function () {
   if (window.__appBooted) return;
   var b = document.getElementById('appError');
   if (!b) return;
-  b.textContent = 'Application failed to start. Check that every file in js/ exists and that the script paths in index.html match the file names exactly (config, parser, alerts, storage, fakeArduino, serialArduino, app). Open DevTools > Console for details.';
-  b.classList.remove('hidden');
+  if (b.classList.contains('hidden') || !b.textContent.trim()) {
+    b.textContent = 'Application failed to start. Open DevTools (F12) > Console and check for a red error. Also check that every file in js/ exists and that the script names in index.html match the file names exactly (config, parser, alerts, storage, fakeArduino, serialArduino, predictor, assistant, app).';
+    b.classList.remove('hidden');
+  }
 });
 </script>
 </body>

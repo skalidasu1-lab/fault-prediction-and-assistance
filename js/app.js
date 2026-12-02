@@ -33,7 +33,9 @@
     'js/alerts.js (evaluate)': typeof evaluate,
     'js/storage.js (Store)': typeof Store,
     'js/fakeArduino.js (FakeArduino)': typeof FakeArduino,
-    'js/serialArduino.js (SerialArduino)': typeof SerialArduino
+    'js/serialArduino.js (SerialArduino)': typeof SerialArduino,
+    'js/predictor.js (Predictor)': typeof Predictor,
+    'js/assistant.js (Assistant)': typeof Assistant
   };
   const missingScripts = Object.keys(deps).filter(k => deps[k] === 'undefined');
   if (missingScripts.length) {
@@ -49,10 +51,12 @@
     'tempCard', 'battCard', 'temp', 'batt', 'tempState', 'battState',
     'tempBar', 'battBar', 'tempZone', 'battBand', 'tempMaxLabel', 'battMinLabel', 'battMaxLabel',
     'tempStats', 'battStats', 'scanT', 'scanB', 'scanStatus',
+    'tempForecast', 'battForecast',
     'trendChart', 'tempAxis', 'battAxis', 'tempGrid', 'battGrid', 'tempLimitLine', 'tempPath', 'battPath',
     'battChartBand', 'tempHead', 'battHead', 'tempChartNote', 'battChartNote', 'chartEmpty', 'chartMeta',
     'sim-section', 'simState', 'simControls', 'presetBar', 'mockPanel', 'simNote',
-    'assistantBody', 'copyReportBtn', 'alertLog', 'alertCount',
+    'predictionBody', 'assistantBody', 'copyReportBtn', 'alertLog', 'alertCount',
+    'askPanel', 'askChips', 'askLog', 'askData',
     'rows', 'rowCount', 'log', 'exportBtn', 'clearBtn'
   ];
   const missingIds = REQUIRED_IDS.filter(id => !$(id));
@@ -109,6 +113,8 @@
   const faults = { hot: false, low: false, unplugged: false, heating: false, draining: false };
   let source = null, busy = false, pending = null, activeAlerts = new Map();
   let logLines = [], toastTimer = null, diagSig = '';
+  let fc = null;
+  let sessionStartMs = 0; // forecasts ignore readings stored before the last Connect // latest forecasts: { temp: item, batt: item }, set by computeForecasts()
 
   const fmt = (v, d) => v === null ? '--' : v.toFixed(d);
   const cls = (alerts, target) => { const a = alerts.find(x => x.target === target); return a ? ' ' + a.level : ''; };
@@ -178,7 +184,7 @@
   const TAB_META = {
     telemetry: { label: 'Telemetry', sub: 'Live engine temperature and battery bus readings' },
     simulator: { label: 'Simulator', sub: 'Inject faults and scenarios into the virtual device' },
-    diagnostics: { label: 'Diagnostics', sub: 'Fault guidance and alert history' },
+    diagnostics: { label: 'Diagnostics', sub: 'Predictions, fault guidance and alert history' },
     history: { label: 'History & Serial', sub: 'Stored readings and raw device traffic' }
   };
   const TAB_ALIASES = {
@@ -331,6 +337,91 @@
     }
   }
 
+  /* ---------- Forecasts (Predictor = linear regression, Assistant = if-then rules) ---------- */
+  // All stored numbers for one field ('temp' or 'batt'), oldest first.
+  const seriesOf = field => Store.rows
+  .filter(r => r[field] !== '' && isFinite(Number(r[field])) && Date.parse(r.t) >= sessionStartMs)
+  .map(r => Number(r[field]));
+
+  // Seconds as "26 s" below 90 s, otherwise "3 min".
+  const fmtEta = s => (s < 90 ? Math.max(1, Math.round(s)) + ' s' : Math.round(s / 60) + ' min');
+
+  function computeForecasts() {
+    const tv = seriesOf('temp'), bv = seriesOf('batt');
+    const tf = Predictor.forecast(tv, CONFIG.TEMP_MAX, 'up');
+    const bf = Predictor.forecastRange(bv, CONFIG.BATT_MIN, CONFIG.BATT_MAX);
+    const bKey = bf.dir === 'up' ? 'over' : 'low'; // which battery fault the trend points toward
+    fc = {
+      temp: { kind: 'temp', sensor: state.sensorError, f: tf, a: Assistant.analyze('hot', tv, tf) },
+      batt: { kind: 'batt', sensor: false, f: bf, a: Assistant.analyze(bKey, bv, bf) }
+    };
+  }
+
+  function limitLabel(item) {
+    if (item.kind === 'temp') return CONFIG.TEMP_MAX + ' \u00B0C';
+    return (item.f.limit !== null && item.f.limit !== undefined) ? item.f.limit + ' V' : 'limit';
+  }
+
+  // card: short text for the reading card. eta: text for the Prediction panel. tone: pill colour.
+  function forecastView(item) {
+    if (!source) return { card: 'Connect a device to see a forecast.', eta: 'Not live', tone: 'idle' };
+    if (item.sensor) return { card: 'No forecast: sensor not detected.', eta: 'No forecast', tone: 'warn' };
+    switch (item.f.status) {
+      case 'collecting': return { card: 'Collecting data for a forecast\u2026', eta: 'Collecting data\u2026', tone: 'idle' };
+      case 'over': return { card: 'Over the limit', eta: 'Over the limit', tone: 'danger' };
+      case 'stable': return { card: 'Stable. No limit within 10 minutes.', eta: 'No limit within 10 minutes', tone: 'ok' };
+      default: return {
+        card: 'About ' + fmtEta(item.f.seconds) + ' to limit',
+        eta: 'About ' + fmtEta(item.f.seconds) + ' to the ' + limitLabel(item) + ' limit',
+        tone: item.a.urgency.tone
+      };
+    }
+  }
+
+  function renderForecastLines() {
+    [['tempForecast', fc.temp], ['battForecast', fc.batt]].forEach(pair => {
+      const el = $(pair[0]), v = forecastView(pair[1]);
+      setText(el, v.card);
+      const c = 'forecast forecast-' + v.tone;
+      if (el.className !== c) el.className = c;
+    });
+  }
+
+  // Text for the pre-alert banner, or null. Only while connected and only for Act now / Act soon.
+  function preAlert() {
+    if (!source || !fc) return null;
+    let best = null;
+    [fc.temp, fc.batt].forEach(item => {
+      if (item.sensor || item.f.status !== 'approaching') return;
+      const lvl = item.a.urgency.level;
+      if (lvl !== 'Act now' && lvl !== 'Act soon') return;
+      if (!best || item.f.seconds < best.f.seconds) best = item;
+    });
+    if (!best) return null;
+    const eta = fmtEta(best.f.seconds);
+    if (best.kind === 'temp') return 'engine temperature may reach its limit in about ' + eta + '.';
+    return best.f.dir === 'up'
+      ? 'battery voltage may rise above its limit in about ' + eta + '.'
+      : 'battery voltage may fall below its limit in about ' + eta + '.';
+  }
+
+  // The forecast item that belongs to an alert key (or null for 'sensor')
+  function itemForAlert(key) {
+    if (!fc) return null;
+    if (key === 'hot') return fc.temp;
+    if ((key === 'low' || key === 'over') && fc.batt.a.key === key) return fc.batt;
+    return null;
+  }
+
+  // Everything the Diagnostics tab shows that comes from forecasts, as one string.
+  // buildDiagnostics compares this to the last one so it only rebuilds when something changed.
+  function forecastSig() {
+    if (!fc) return 'nofc';
+    return [fc.temp, fc.batt].map(i =>
+      [i.sensor, i.a.key, i.a.urgency.level, i.a.text, forecastView(i).eta, i.a.causes.join('~')].join('|')
+    ).join('##');
+  }
+
   /* ---------- Trend chart & stats ---------- */
   const getPoints = () => Store.rows.filter(r => r.temp !== '' || r.batt !== '').slice(-30);
 
@@ -386,10 +477,38 @@
   }
 
   /* ---------- Diagnostics ---------- */
+  function renderPrediction() {
+    const el = $('predictionBody');
+    if (!fc) {
+      el.innerHTML = `<div class="empty idle"><span class="empty-ico">${ICON_INFO}</span><strong>Waiting for data</strong><p>Connect a device or start the simulator. A forecast appears after about 10 readings.</p></div>`;
+      return;
+    }
+    const row = (title, item) => {
+      const v = forecastView(item), a = item.a;
+      const tone = item.sensor ? 'warn' : a.urgency.tone;
+      const level = item.sensor ? 'Sensor not detected' : a.urgency.level;
+      const pattern = item.sensor ? 'No new temperature readings' : a.text;
+      const showCauses = !item.sensor && item.f.status !== 'collecting' && item.f.status !== 'stable' && a.causes.length > 0;
+      const causes = showCauses
+        ? `<h4>Likely causes</h4><ul class="steps">${a.causes.slice(0, 2).map(c => `<li>${esc(c)}</li>`).join('')}</ul>`
+        : '';
+      return `<section class="diag diag-${tone}">
+        <div class="diag-head"><h3>${esc(title)}</h3><span class="state state-${tone}">${esc(level)}</span></div>
+        <dl class="diag-facts">
+          <div><dt>Pattern</dt><dd>${esc(pattern)}</dd></div>
+          <div><dt>Time to limit</dt><dd>${esc(v.eta)}</dd></div>
+        </dl>
+        ${causes}
+      </section>`;
+    };
+    el.innerHTML = row('Engine temperature', fc.temp) + row('Battery voltage', fc.batt);
+  }
+
   function buildDiagnostics(alerts) {
-    const sig = alerts.map(a => a.key + a.msg).join('|') + '#' + hasData() + '#' + !!source;
+    const sig = alerts.map(a => a.key + a.msg).join('|') + '#' + hasData() + '#' + !!source + '#' + forecastSig();
     if (sig === diagSig) return;
     diagSig = sig;
+    renderPrediction();
     const el = $('assistantBody');
     if (!alerts.length) {
       el.innerHTML = hasData()
@@ -400,11 +519,20 @@
     el.innerHTML = alerts.map(a => {
       const g = GUIDES[a.key] || { cause: 'Not determined.', impact: 'Not determined.', steps: ['Inspect the connected sensor and verify wiring.'] };
       const tone = a.level === 'danger' ? 'danger' : 'warn';
+      const item = itemForAlert(a.key);
+      const urgency = item && !item.sensor ? item.a.urgency : null;
+      const pill = urgency ? `<span class="state state-${urgency.tone}">${esc(urgency.level)}</span>` : '';
+      const observed = item && !item.sensor && item.a.pattern !== 'unknown'
+        ? `<p class="diag-measure">Observed: ${esc(item.a.text)}</p>` : '';
+      const causeHtml = item && item.a.causes.length
+        ? `<ul class="steps">${item.a.causes.map(c => `<li>${esc(c)}</li>`).join('')}</ul>`
+        : esc(g.cause);
       return `<section class="diag diag-${tone}">
-        <div class="diag-head"><span class="state state-${tone}">${tone === 'danger' ? 'Critical' : 'Warning'}</span><h3>${esc(ALERT_TITLES[a.key] || a.msg)}</h3></div>
+        <div class="diag-head"><span class="state state-${tone}">${tone === 'danger' ? 'Critical' : 'Warning'}</span>${pill}<h3>${esc(ALERT_TITLES[a.key] || a.msg)}</h3></div>
         <p class="diag-measure">${esc(a.msg)}</p>
+        ${observed}
         <dl class="diag-facts">
-          <div><dt>Likely cause</dt><dd>${esc(g.cause)}</dd></div>
+          <div><dt>Likely cause</dt><dd>${causeHtml}</dd></div>
           <div><dt>Impact</dt><dd>${esc(g.impact)}</dd></div>
         </dl>
         <h4>Recommended checks</h4>
@@ -436,11 +564,15 @@
   /* ---------- Banner & badge (always visible) ---------- */
   function renderBanner(alerts) {
     const connected = !!source;
+    const pre = alerts.length ? null : preAlert();
     let tone, text;
     if (alerts.length) {
       const danger = alerts.some(a => a.level === 'danger');
       tone = danger ? 'danger' : 'warn';
       text = (danger ? 'Critical: ' : 'Warning: ') + alerts.map(a => a.msg).join('  \u00B7  ') + (connected ? '' : '  (device disconnected, last reading shown)');
+    } else if (pre) {
+      tone = 'warn';
+      text = 'Predicted: ' + pre;
     } else if (!hasData()) {
       tone = 'idle';
       text = connected ? 'Connected. Waiting for the first reading\u2026' : 'Not connected. Choose a source and press Connect to begin monitoring.';
@@ -473,6 +605,8 @@
     $('tempCard').className = 'panel reading-card' + cls(alerts, 'temp');
     $('battCard').className = 'panel reading-card' + cls(alerts, 'batt');
     updateGauges(alerts);
+    computeForecasts();
+    renderForecastLines();
     renderBanner(alerts);
     buildDiagnostics(alerts);
     trackAlerts(alerts);
@@ -552,6 +686,7 @@
         source = null;
         setConnected(false);
         setStatus('Connection lost: ' + (e && e.message ? e.message : 'unknown error'), 'danger');
+        sessionStartMs = Date.now();
       };
       src = isMock ? new FakeArduino(handleLine, faults) : new SerialArduino(handleLine, onError);
       await src.start();
@@ -584,7 +719,71 @@
     busy = false;
     $('connectBtn').disabled = false;
   }
+  /* ---------- Ask the assistant (Step 4: rule-based, works offline) ---------- */
+  const askHistory = [];
 
+  // Everything the assistant is allowed to use, gathered into one object
+  function buildContext() {
+    const view = item => (item ? {
+      key: item.a.key,
+      status: item.f.status,
+      seconds: (typeof item.f.seconds === 'number' && isFinite(item.f.seconds)) ? Math.round(item.f.seconds) : null,
+      slope: Number((item.f.slope || 0).toFixed(3)),
+      limit: item.f.limit === undefined ? null : item.f.limit,
+      dir: item.f.dir === undefined ? null : item.f.dir,
+      pattern: item.a.pattern,
+      patternText: item.a.text,
+      urgency: item.a.urgency.level,
+      causes: item.a.causes.slice(0, 3)
+    } : null);
+    return {
+      time: new Date().toLocaleTimeString(),
+      connected: !!source,
+      temp: state.sensorError ? null : state.temp,
+      batt: state.batt,
+      sensorError: state.sensorError,
+      limits: { tempMax: CONFIG.TEMP_MAX, battMin: CONFIG.BATT_MIN, battMax: CONFIG.BATT_MAX },
+      alerts: evaluate(state).map(a => ({ key: a.key, level: a.level, msg: a.msg })),
+      forecast: (source && fc) ? { temp: view(fc.temp), batt: view(fc.batt) } : { temp: null, batt: null }
+    };
+  }
+
+  function renderAsk() {
+    $('askLog').innerHTML = askHistory.map(h => {
+      const a = h.ans;
+      const safety = a.safety.length
+        ? `<div class="ask-safety" role="alert"><strong>Safety first</strong>${a.safety.map(s => `<p>${esc(s)}</p>`).join('')}</div>` : '';
+      const lines = a.lines.map(l => `<p>${esc(l)}</p>`).join('');
+      const lists = a.lists.map(l => {
+        const tag = l.ordered ? 'ol' : 'ul';
+        return `<h4>${esc(l.title)}</h4><${tag} class="steps">${l.items.map(i => `<li>${esc(i)}</li>`).join('')}</${tag}>`;
+      }).join('');
+      const note = a.note ? `<p class="ask-note">${esc(a.note)}</p>` : '';
+      const foot = a.footer ? `<p class="ask-foot">${esc(a.footer)}</p>` : '';
+      return `<div class="ask-item"><div class="ask-q"><span>${esc(h.q)}</span><span class="ask-time">${esc(h.t)}</span></div><div class="ask-a">${safety}${lines}${lists}${note}${foot}</div></div>`;
+    }).join('');
+  }
+
+  function askQuestion(qid) {
+    const q = Assistant.QUESTIONS.find(x => x.id === qid);
+    if (!q) return;
+    computeForecasts();                       // make sure the forecast is fresh
+    const ctx = buildContext();
+    const ans = Assistant.answer(qid, ctx);
+    askHistory.unshift({ q: q.label, t: ctx.time, ans: ans });
+    if (askHistory.length > 8) askHistory.length = 8;
+    renderAsk();
+    $('askData').textContent = JSON.stringify(ctx, null, 2);
+  }
+
+  function initAsk() {
+    $('askChips').innerHTML = Assistant.QUESTIONS.map(q => `<button type="button" class="chip" data-q="${q.id}">${esc(q.label)}</button>`).join('');
+    $('askChips').addEventListener('click', e => {
+      const b = e.target.closest('[data-q]');
+      if (b) askQuestion(b.getAttribute('data-q'));
+    });
+    $('askData').textContent = 'Ask a question to see the exact data used for the answer.';
+  }
   /* ---------- Report ---------- */
   async function copyDiagnosticReport() {
     const alerts = evaluate(state);
@@ -607,7 +806,7 @@
   $('exportBtn').onclick = () => { Store.exportCSV(); showToast('Exported readings.csv'); };
   $('clearBtn').onclick = () => {
     if (Store.rows.length && !window.confirm('Clear all stored readings? This cannot be undone.')) return;
-    Store.clear(); renderTable(); renderTrend(); showToast('History cleared');
+    Store.clear(); render(); showToast('History cleared');
   };
   $('mode').onchange = () => {
     const isMock = $('mode').value === 'mock';
@@ -662,6 +861,7 @@
   $('mode').onchange();
 
   initScales();
+  initAsk();
   setConnected(false);
   buildDiagnostics([]);
   renderTable();
